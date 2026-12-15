@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.github.sse1234.dbvol</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__APP__/Contents/MacOS/dbvol</string>
+		<string>run</string>
+		<string>--device</string><string>DX1 II</string>
+		<string>--step</string><string>1</string>
+		<string>--max-db</string><string>0</string>
+	</array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ProcessType</key><string>Interactive</string>
+	<key>StandardErrorPath</key><string>/tmp/dbvol.log</string>
+</dict>
+</plist>
