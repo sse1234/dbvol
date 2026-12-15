@@ -7,6 +7,7 @@
 	<array>
 		<string>__APP__/Contents/MacOS/dbvol</string>
 		<string>run</string>
+		<string>--mode</string><string>hid</string>
 		<string>--device</string><string>DX1 II</string>
 		<string>--step</string><string>1</string>
 		<string>--max-db</string><string>0</string>

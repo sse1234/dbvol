@@ -1,0 +1,141 @@
+import Foundation
+import IOKit.hid
+import DBVolCore
+
+/// Talks to the DX1 II's vendor HID channel: keeps a live copy of the output-state block
+/// (from the device's own pushes, acks and read replies) and writes one volume/mute field at a time.
+final class Dx1HID {
+    enum StepResult {
+        case sent(field: Dx1.Field, raw: Int)
+        case noDevice, noState, busy, fixedOutput, atLimit(Double)
+    }
+
+    private(set) var device: IOHIDDevice?
+    private(set) var state = Dx1.OutputState()
+    private(set) var lastFrameAt: Date?
+    var verbose = false
+    /// Called on the main thread when the device confirms one of our writes.
+    var onConfirmed: ((Dx1.OutputState) -> Void)?
+
+    private let manager: IOHIDManager
+    private var reportBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    private var pending: (field: Dx1.Field, data: UInt32, timeout: DispatchWorkItem)?
+
+    init() {
+        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [
+            kIOHIDVendorIDKey: Dx1.vendorID,
+            kIOHIDProductIDKey: Dx1.productID,
+            kIOHIDPrimaryUsagePageKey: Dx1.usagePage,
+        ] as CFDictionary)
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { ctx, _, _, dev in
+            Unmanaged<Dx1HID>.fromOpaque(ctx!).takeUnretainedValue().attach(dev)
+        }, ctx)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, dev in
+            Unmanaged<Dx1HID>.fromOpaque(ctx!).takeUnretainedValue().detach(dev)
+        }, ctx)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+
+    // MARK: - Connection
+
+    private func attach(_ dev: IOHIDDevice) {
+        device = dev
+        state = Dx1.OutputState()
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDDeviceRegisterInputReportCallback(dev, reportBuffer, 64, { ctx, _, _, _, _, report, len in
+            let bytes = Array(UnsafeBufferPointer(start: report, count: len))
+            Unmanaged<Dx1HID>.fromOpaque(ctx!).takeUnretainedValue().received(bytes)
+        }, ctx)
+        log("DX1 II per HID verbunden – lese Ausgangszustand")
+        requestSync()
+    }
+
+    private func detach(_ dev: IOHIDDevice) {
+        guard dev == device else { return }
+        device = nil
+        state = Dx1.OutputState()
+        clearPending()
+        log("DX1 II per HID getrennt")
+    }
+
+    func requestSync() {
+        _ = send(Dx1.readOutputStateRequest())
+    }
+
+    // MARK: - Receive
+
+    private func received(_ bytes: [UInt8]) {
+        guard let frame = Dx1.decode(bytes) else { return }
+        lastFrameAt = Date()
+        let changed = state.apply(frame)
+        if verbose, let changed {
+            log("DX1 Frame \(changed) = \(frame.data) (type 0x\(String(frame.type, radix: 16)))")
+        }
+        if let p = pending, frame.cmd == Dx1.outputStateCmd, frame.index == p.field.rawValue, frame.data == p.data,
+           frame.type == Dx1.FrameType.writeAck.rawValue || frame.type == Dx1.FrameType.readNack.rawValue {
+            clearPending()
+            onConfirmed?(state)
+        }
+    }
+
+    // MARK: - Send
+
+    private func send(_ frame: Dx1.Frame) -> Bool {
+        guard let dev = device else { return false }
+        var bytes = Dx1.encode(frame)
+        let st = IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0, &bytes, bytes.count)
+        if st != kIOReturnSuccess { log("HID SetReport fehlgeschlagen: 0x\(String(UInt32(bitPattern: st), radix: 16))") }
+        return st == kIOReturnSuccess
+    }
+
+    private func write(_ field: Dx1.Field, _ data: UInt32) -> Bool {
+        guard send(Dx1.write(field, data)) else { return false }
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.pending != nil else { return }
+            log("Keine Bestätigung vom DX1 II für \(field) = \(data) – lese Zustand neu")
+            self.clearPending()
+            self.requestSync()
+        }
+        pending = (field, data, timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: timeout)
+        return true
+    }
+
+    private func clearPending() {
+        pending?.timeout.cancel()
+        pending = nil
+    }
+
+    // MARK: - Actions
+
+    /// One volume step from the value the device last reported. Never sends while a write is unconfirmed.
+    func step(_ key: MediaKey, policy: VolumePolicy) -> StepResult {
+        guard device != nil else { return .noDevice }
+        guard pending == nil else { return .busy }
+        if state.outputMask != nil && state.volumeField == nil { return .fixedOutput }
+        guard let field = state.volumeField, let raw = state.volumeRaw else {
+            requestSync()
+            return .noState
+        }
+        let policy = policy.clamped(toDeviceRange: -99, 0)
+        let current = Dx1.rawToDB(raw)
+        let target = Dx1.dbToRaw(policy.next(from: current, key: key))
+        // Hard guarantee independent of the policy maths: at most one 1 dB grid step, in the pressed direction.
+        guard target != raw, abs(target - raw) <= 10,
+              key == .volumeUp ? target > raw : target < raw else { return .atLimit(current) }
+        return write(field, UInt32(target)) ? .sent(field: field, raw: target) : .noDevice
+    }
+
+    func toggleMute() -> StepResult {
+        guard device != nil else { return .noDevice }
+        guard pending == nil else { return .busy }
+        guard let bits = state.toggledMuteBits() else {
+            requestSync()
+            return .noState
+        }
+        return write(.mute, bits) ? .sent(field: .mute, raw: Int(bits)) : .noDevice
+    }
+}
