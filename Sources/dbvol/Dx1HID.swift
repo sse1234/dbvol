@@ -20,6 +20,7 @@ final class Dx1HID {
     private let manager: IOHIDManager
     private var reportBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
     private var pending: (field: Dx1.Field, data: UInt32, timeout: DispatchWorkItem)?
+    private var syncGeneration = 0
 
     init() {
         manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -50,13 +51,31 @@ final class Dx1HID {
             Unmanaged<Dx1HID>.fromOpaque(ctx!).takeUnretainedValue().received(bytes)
         }, ctx)
         log("DX1 II per HID verbunden – lese Ausgangszustand")
+        syncUntilValid()
+    }
+
+    /// After plugging in, the device needs a moment before it reports real values: ask every 0.5 s
+    /// (for up to 30 s) until a plausible block has arrived.
+    private func syncUntilValid(attempt: Int = 0) {
+        if attempt == 0 { syncGeneration += 1 }
+        let generation = syncGeneration
+        guard device != nil, !state.isValid else {
+            if state.isValid { log("DX1 II Zustand gültig: \(state.outputName) \(state.volumeDB.map { formatDB($0) } ?? "?")") }
+            return
+        }
+        guard attempt < 60 else { log("DX1 II meldet nach 30 s noch keinen gültigen Zustand"); return }
         requestSync()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, generation == self.syncGeneration else { return }
+            self.syncUntilValid(attempt: attempt + 1)
+        }
     }
 
     private func detach(_ dev: IOHIDDevice) {
         guard dev == device else { return }
         device = nil
         state = Dx1.OutputState()
+        syncGeneration += 1
         clearPending()
         log("DX1 II per HID getrennt")
     }
@@ -115,11 +134,11 @@ final class Dx1HID {
     func step(_ key: MediaKey, policy: VolumePolicy) -> StepResult {
         guard device != nil else { return .noDevice }
         guard pending == nil else { return .busy }
-        if state.outputMask != nil && state.volumeField == nil { return .fixedOutput }
-        guard let field = state.volumeField, let raw = state.volumeRaw else {
+        guard state.isValid else {
             requestSync()
             return .noState
         }
+        guard let field = state.volumeField, let raw = state.volumeRaw else { return .fixedOutput }
         let policy = policy.clamped(toDeviceRange: -99, 0)
         let current = Dx1.rawToDB(raw)
         let target = Dx1.dbToRaw(policy.next(from: current, key: key))

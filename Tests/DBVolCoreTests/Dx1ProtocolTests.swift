@@ -73,9 +73,43 @@ final class Dx1ProtocolTests: XCTestCase {
         XCTAssertNil(s.volumeRaw, "without the state word the controlled output is unknown")
     }
 
+    /// Block the device sends right after being plugged in, while still booting (from the log, 18:49:03).
+    func testBootBlockIsRejected() {
+        var s = Dx1.OutputState()
+        let data: [UInt32] = [3842, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for (i, d) in data.enumerated() {
+            s.apply(Dx1.Frame(type: 0x10, total: 12, index: UInt8(i + 1), cmd: 0x810a, data: d))
+        }
+        XCTAssertFalse(s.isValid)
+        XCTAssertNil(s.volumeField)
+        XCTAssertNil(s.volumeRaw)
+        XCTAssertNil(s.toggledMuteBits())
+        // A later real block makes it valid again.
+        let real: [UInt32] = [3842, 130, 750, 670, 670, 990, 0, 0, 0, 0, 0, 0]
+        for (i, d) in real.enumerated() {
+            s.apply(Dx1.Frame(type: 0x10, total: 12, index: UInt8(i + 1), cmd: 0x810a, data: d))
+        }
+        XCTAssertTrue(s.isValid)
+        XCTAssertEqual(s.volumeDB, -24)
+    }
+
+    func testValidationRules() {
+        XCTAssertTrue(capturedState().isValid)
+        var s = capturedState()
+        s.apply(Dx1.Frame(type: 0x10, total: 12, index: 1, cmd: 0x810a, data: 3841))     // protocol version 1
+        XCTAssertFalse(s.isValid)
+        s = capturedState()
+        s.apply(Dx1.Frame(type: 0x10, total: 12, index: 2, cmd: 0x810a, data: 2 | 8))    // fixed 0 dB on headphones
+        XCTAssertFalse(s.isValid)
+        s = capturedState()
+        s.apply(Dx1.Frame(type: 0x10, total: 12, index: 7, cmd: 0x810a, data: 4))        // unknown mute bits
+        XCTAssertFalse(s.isValid)
+    }
+
     func testFixedZeroDbOutputHasNoVolume() {
         var s = capturedState()
-        s.apply(Dx1.Frame(type: 0x10, total: 12, index: 2, cmd: 0x810a, data: 130 | 8 | 1))
+        s.apply(Dx1.Frame(type: 0x10, total: 12, index: 2, cmd: 0x810a, data: 128 | 8 | 1))   // line out, fixed 0 dB
+        XCTAssertTrue(s.isValid)
         XCTAssertNil(s.volumeField)
     }
 

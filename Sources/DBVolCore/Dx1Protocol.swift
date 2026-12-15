@@ -112,6 +112,20 @@ public enum Dx1 {
 
         var stateWord: UInt32? { frames[Field.state.rawValue] }
 
+        /// Same plausibility rules TOPPING Home applies before trusting a block. Right after plugging in,
+        /// the device answers with an all-zero block (state 0, volumes 0) while it is still booting.
+        public var isValid: Bool {
+            guard let proto = frames[Field.protocolVersion.rawValue], proto & 0xFF == 2,
+                  let st = stateWord, st & ~0xFF == 0, (1...7).contains(st & 7) else { return false }
+            if st >> 3 & 1 == 1 && st & 2 != 0 { return false }      // fixed 0 dB never applies to headphones
+            if st >> 6 & 3 > 2 { return false }
+            for f in [Field.hpVolume, .loVolume, .loHpVolume, .optVolume] {
+                guard let v = frames[f.rawValue], v <= UInt32(Dx1.rawMax) else { return false }
+            }
+            guard let mute = frames[Field.mute.rawValue], mute & ~3 == 0 else { return false }
+            return true
+        }
+
         /// Output mask bits: line out 1, headphones 2, optical 4.
         public var outputMask: UInt32? { stateWord.map { $0 & 7 } }
         public var fixed0Db: Bool { (stateWord ?? 0) >> 3 & 1 == 1 }
@@ -119,7 +133,7 @@ public enum Dx1 {
 
         /// The volume field the knob currently controls, or nil if unknown / fixed 0 dB output.
         public var volumeField: Field? {
-            guard let mask = outputMask, !fixed0Db else { return nil }
+            guard isValid, let mask = outputMask, !fixed0Db else { return nil }
             if controlsOptical { return mask & 4 != 0 ? .optVolume : nil }
             switch mask & 3 {
             case 3: return .loHpVolume
@@ -136,7 +150,7 @@ public enum Dx1 {
 
         public var volumeDB: Double? { volumeRaw.map(Dx1.rawToDB) }
 
-        public var muteBits: UInt32? { frames[Field.mute.rawValue].map { $0 & 3 } }
+        public var muteBits: UInt32? { isValid ? frames[Field.mute.rawValue].map { $0 & 3 } : nil }
 
         public var isMuted: Bool? {
             guard let bits = muteBits else { return nil }
