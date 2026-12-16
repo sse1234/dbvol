@@ -15,20 +15,20 @@ struct Options {
 
 func usage() -> Never {
     print("""
-    dbvol – macOS-Lautstärketasten in festen dB-Schritten (Topping DX1 II oder USB-Audiogerät mit Hardware-Volume)
+    dbvol – macOS volume keys in fixed dB steps (Topping DX1 II or any USB audio device with hardware volume)
 
-    Benutzung: dbvol [run|status] [Optionen]
-      run            Tasten abfangen (Standard)
-      status         Aktives Ausgabegerät und dB-Werte anzeigen (hid: fragt den Zustand beim DX1 II ab)
-    Optionen:
-      --mode hid|usb hid (Standard): Gerätelautstärke des DX1 II per HID
-                     usb: USB-Audio-Lautstärke (digitale Absenkung vor dem Gerät)
-      --device NAME  Teil des Gerätenamens (Standard: "DX1 II"), "*" = jedes Gerät mit Hardware-Volume
-      --step DB      Schrittweite in dB (Standard: 1)
-      --max-db DB    Obergrenze (Standard: 0)
-      --min-db DB    Untergrenze (Standard: -127)
-      --no-hud       Keine Bildschirmanzeige
-      --verbose      Jeden Tastendruck loggen
+    Usage: dbvol [run|status] [options]
+      run            Intercept the volume keys (default)
+      status         Show the default output device and its dB values (hid: also queries the DX1 II)
+    Options:
+      --mode hid|usb hid (default): the DX1 II's own device volume over HID
+                     usb: USB Audio Class volume (digital attenuation in front of the device)
+      --device NAME  Part of the output device name (default: "DX1 II"), "*" = any device with hardware volume
+      --step DB      Step size in dB (default: 1)
+      --max-db DB    Upper limit (default: 0)
+      --min-db DB    Lower limit (default: -127)
+      --no-hud       No on-screen display
+      --verbose      Log every key press
     """)
     exit(2)
 }
@@ -93,8 +93,8 @@ final class Controller {
         if options.verbose { log("\(ev.key) → \(result)") }
         switch result {
         case .sent, .busy: break                        // HUD follows the device's confirmation
-        case .noState: hud?.show("…", subtitle: "DX1: lese Zustand")
-        case .fixedOutput: hud?.show("0 dB", subtitle: "fester Ausgang")
+        case .noState: hud?.show("…", subtitle: "DX1: reading state")
+        case .fixedOutput: hud?.show("0 dB", subtitle: "fixed output")
         case .atLimit(let db): hud?.show(formatDB(db), subtitle: dx1.state.outputName)
         case .noDevice: return false
         }
@@ -136,7 +136,7 @@ final class Controller {
             if dev.isMuted() { dev.setMuted(false) }
             let readBack = dev.decibels(ref) ?? target
             if abs(readBack - target) > 0.05 {
-                log("Warnung: \(dev.name) meldet \(readBack) dB statt \(target) dB")
+                log("Warning: \(dev.name) reports \(readBack) dB instead of \(target) dB")
             }
             if options.verbose { log("\(ev.key) \(dev.name): \(current) -> \(readBack) dB") }
             show(dev, muted: false)
@@ -185,15 +185,15 @@ func installTap() -> Bool {
 let options = parseOptions()
 
 if options.command == "status" {
-    guard let dev = AudioDevice.defaultOutput() else { print("Kein Ausgabegerät"); exit(1) }
+    guard let dev = AudioDevice.defaultOutput() else { print("No output device"); exit(1) }
     let matches = options.deviceMatch == "*" || dev.name.localizedCaseInsensitiveContains(options.deviceMatch)
-    print("Ausgabegerät: \(dev.name) (id \(dev.id)) – \(matches ? "wird gesteuert" : "passt nicht zu \"\(options.deviceMatch)\"")")
-    print("Hardware-Volume-Elemente: \(dev.volumeElements)")
+    print("Output device: \(dev.name) (id \(dev.id)) – \(matches ? "controlled" : "does not match \"\(options.deviceMatch)\"")")
+    print("Hardware volume elements: \(dev.volumeElements)")
     for el in dev.volumeElements {
         let r = dev.range(el).map { "\($0.0)…\($0.1)" } ?? "?"
-        print("  el\(el): \(dev.decibels(el).map { formatDB($0) } ?? "?")  (Bereich \(r) dB)")
+        print("  el\(el): \(dev.decibels(el).map { formatDB($0) } ?? "?")  (range \(r) dB)")
     }
-    print("USB-Mute: \(dev.isMuted())")
+    print("USB mute: \(dev.isMuted())")
     if options.mode == "hid" {
         let dx1 = Dx1HID()
         let deadline = Date().addingTimeInterval(2.5)
@@ -202,14 +202,14 @@ if options.command == "status" {
         }
         let st = dx1.state
         if dx1.device == nil {
-            print("DX1 II HID: nicht gefunden")
+            print("DX1 II HID: not found")
         } else if let db = st.volumeDB {
             print("DX1 II HID: \(st.outputName) \(formatDB(db)) (raw \(st.volumeRaw!)), Mute: \(st.isMuted.map(String.init) ?? "?")")
-            print("  Zustand: Ausgänge 0b\(String(st.outputMask ?? 0, radix: 2)), fest 0 dB: \(st.fixed0Db), optisch steuern: \(st.controlsOptical)")
+            print("  State: outputs 0b\(String(st.outputMask ?? 0, radix: 2)), fixed 0 dB: \(st.fixed0Db), controls optical: \(st.controlsOptical)")
             let names: [Dx1.Field] = [.hpVolume, .loVolume, .loHpVolume, .optVolume]
             print("  " + names.map { f in "\(f): \(st.frames[f.rawValue].map { formatDB(Dx1.rawToDB(Int($0))) } ?? "?")" }.joined(separator: ", "))
         } else {
-            print("DX1 II HID: verbunden, aber keine Zustandsantwort innerhalb von 2,5 s")
+            print("DX1 II HID: connected, but no state reply within 2.5 s")
         }
     }
     exit(0)
@@ -220,11 +220,11 @@ app.setActivationPolicy(.accessory)
 controller = Controller(options: options)
 
 let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-if !trusted { log("Warte auf Bedienungshilfen-Freigabe (Systemeinstellungen › Datenschutz & Sicherheit › Bedienungshilfen) …") }
+if !trusted { log("Waiting for Accessibility permission (System Settings › Privacy & Security › Accessibility) …") }
 
 func startWhenAllowed() {
     if installTap() {
-        log("dbvol läuft: \(options.policy.step) dB-Schritte, \(options.policy.minDB)…\(options.policy.maxDB) dB, Gerät \"\(options.deviceMatch)\"")
+        log("dbvol running: \(options.policy.step) dB steps, \(options.policy.minDB)…\(options.policy.maxDB) dB, device \"\(options.deviceMatch)\"")
     } else {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { startWhenAllowed() }
     }

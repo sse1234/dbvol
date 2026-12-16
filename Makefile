@@ -27,7 +27,7 @@ install: app
 	cp -R $(APP) $(DEST)
 	sed 's|__APP__|$(DEST)|' Support/$(LABEL).plist > $(AGENT)
 	launchctl bootstrap gui/$$(id -u) $(AGENT)
-	@echo "Installiert. Beim ersten Start dbvol unter Bedienungshilfen erlauben."
+	@echo "Installed. On first start, allow dbvol under System Settings › Privacy & Security › Accessibility."
 
 uninstall:
 	-launchctl bootout gui/$$(id -u)/$(LABEL) 2>/dev/null

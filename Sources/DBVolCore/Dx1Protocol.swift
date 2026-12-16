@@ -166,10 +166,10 @@ public enum Dx1 {
         /// Human label for the controlled output.
         public var outputName: String {
             switch volumeField {
-            case .hpVolume: return "Kopfhörer"
-            case .loVolume: return "Line-Out"
-            case .loHpVolume: return "Line-Out + KH"
-            case .optVolume: return "Optisch"
+            case .hpVolume: return "Headphones"
+            case .loVolume: return "Line out"
+            case .loHpVolume: return "Line out + HP"
+            case .optVolume: return "Optical"
             default: return "DX1"
             }
         }

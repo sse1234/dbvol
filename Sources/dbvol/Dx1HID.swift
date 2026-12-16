@@ -54,7 +54,7 @@ final class Dx1HID {
             let bytes = Array(UnsafeBufferPointer(start: report, count: len))
             Unmanaged<Dx1HID>.fromOpaque(ctx!).takeUnretainedValue().received(bytes)
         }, ctx)
-        log("DX1 II per HID verbunden – lese Ausgangszustand")
+        log("DX1 II connected over HID – reading output state")
         syncUntilValid()
     }
 
@@ -65,12 +65,12 @@ final class Dx1HID {
         let generation = syncGeneration
         guard device != nil, !state.isValid else {
             if state.isValid {
-                log("DX1 II Zustand gültig: \(state.outputName) \(state.volumeDB.map { formatDB($0) } ?? "?")")
+                log("DX1 II state valid: \(state.outputName) \(state.volumeDB.map { formatDB($0) } ?? "?")")
                 poll(generation: generation)
             }
             return
         }
-        guard attempt < 60 else { log("DX1 II meldet nach 30 s noch keinen gültigen Zustand"); return }
+        guard attempt < 60 else { log("DX1 II still reports no valid state after 30 s"); return }
         requestSync()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, generation == self.syncGeneration else { return }
@@ -84,7 +84,7 @@ final class Dx1HID {
         state = Dx1.OutputState()
         syncGeneration += 1
         clearPending()
-        log("DX1 II per HID getrennt")
+        log("DX1 II disconnected from HID")
     }
 
     /// Keeps the local copy in step with changes made on the device (the knob sends nothing unprompted).
@@ -112,7 +112,7 @@ final class Dx1HID {
         }
         if let changed, pending == nil, wasValid, state.isValid,
            changed == .state || changed == .mute || changed == state.volumeField {
-            log("DX1 II am Gerät geändert: \(state.outputName) \(state.isMuted == true ? "Mute" : state.volumeDB.map { formatDB($0) } ?? "?")")
+            log("DX1 II changed on the device: \(state.outputName) \(state.isMuted == true ? "Mute" : state.volumeDB.map { formatDB($0) } ?? "?")")
             onExternalChange?(state)
         }
         if let p = pending, frame.cmd == Dx1.outputStateCmd, frame.index == p.field.rawValue, frame.data == p.data,
@@ -136,7 +136,7 @@ final class Dx1HID {
         guard send(Dx1.write(field, data)) else { return false }
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.pending != nil else { return }
-            log("Keine Bestätigung vom DX1 II für \(field) = \(data) – lese Zustand neu")
+            log("No confirmation from the DX1 II for \(field) = \(data) – re-reading state")
             self.clearPending()
             self.requestSync()
         }
