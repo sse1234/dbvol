@@ -10,8 +10,10 @@ Andere USB-Audiogeräte mit Hardware-Volume lassen sich über die USB-Audio-Laut
   `--device` passt. Bei anderen Geräten bleiben die Tasten unverändert.
 - **`--mode hid` (Standard, DX1 II):** dbvol spricht über das herstellereigene HID-Interface des DX1 II das
   „DX1 II Next“-Protokoll, das auch TOPPING Home benutzt (siehe unten).
-  - Beim Start fragt dbvol den Ausgangszustand ab und liest danach jede Meldung des Geräts mit, auch die vom
-    Drehknopf und von TOPPING Home. Jeder Tastendruck rechnet vom zuletzt **vom Gerät gemeldeten** Wert aus.
+  - Beim Start fragt dbvol den Ausgangszustand ab und liest danach jede Meldung des Geräts mit. Ohne laufende
+    TOPPING-Home-Sitzung meldet der DX1 II Drehungen am Knopf **nicht** von sich aus. Deshalb liest dbvol den
+    Zustand alle 0,4 s neu (nur lesen). Jeder Tastendruck rechnet vom zuletzt **vom Gerät gemeldeten** Wert aus.
+  - Ändern sich Lautstärke, Mute oder Ausgang am Gerät selbst, zeigt dbvol den neuen Wert im Popup an.
   - Ein Tastendruck ist ein Frame mit höchstens ±1 dB. Der nächste darf erst raus, wenn das Gerät den
     vorherigen bestätigt hat. Kommt keine Bestätigung, liest dbvol den Zustand neu.
   - Ohne bekannten Zustand sendet dbvol nichts. Ist der DX1 II per HID nicht erreichbar, regelt macOS selbst.

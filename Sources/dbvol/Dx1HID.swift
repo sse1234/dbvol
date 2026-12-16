@@ -16,6 +16,10 @@ final class Dx1HID {
     var verbose = false
     /// Called on the main thread when the device confirms one of our writes.
     var onConfirmed: ((Dx1.OutputState) -> Void)?
+    /// Called on the main thread when volume, mute or output changed on the device itself (knob, remote).
+    var onExternalChange: ((Dx1.OutputState) -> Void)?
+    /// Without a TOPPING Home session the DX1 II does not push knob changes, so re-read the block this often.
+    static let pollInterval: TimeInterval = 0.4
 
     private let manager: IOHIDManager
     private var reportBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
@@ -60,7 +64,10 @@ final class Dx1HID {
         if attempt == 0 { syncGeneration += 1 }
         let generation = syncGeneration
         guard device != nil, !state.isValid else {
-            if state.isValid { log("DX1 II Zustand gültig: \(state.outputName) \(state.volumeDB.map { formatDB($0) } ?? "?")") }
+            if state.isValid {
+                log("DX1 II Zustand gültig: \(state.outputName) \(state.volumeDB.map { formatDB($0) } ?? "?")")
+                poll(generation: generation)
+            }
             return
         }
         guard attempt < 60 else { log("DX1 II meldet nach 30 s noch keinen gültigen Zustand"); return }
@@ -80,6 +87,15 @@ final class Dx1HID {
         log("DX1 II per HID getrennt")
     }
 
+    /// Keeps the local copy in step with changes made on the device (the knob sends nothing unprompted).
+    private func poll(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pollInterval) { [weak self] in
+            guard let self, generation == self.syncGeneration, self.device != nil else { return }
+            if self.pending == nil { self.requestSync() }
+            self.poll(generation: generation)
+        }
+    }
+
     func requestSync() {
         _ = send(Dx1.readOutputStateRequest())
     }
@@ -89,9 +105,15 @@ final class Dx1HID {
     private func received(_ bytes: [UInt8]) {
         guard let frame = Dx1.decode(bytes) else { return }
         lastFrameAt = Date()
+        let wasValid = state.isValid
         let changed = state.apply(frame)
         if verbose, let changed {
             log("DX1 Frame \(changed) = \(frame.data) (type 0x\(String(frame.type, radix: 16)))")
+        }
+        if let changed, pending == nil, wasValid, state.isValid,
+           changed == .state || changed == .mute || changed == state.volumeField {
+            log("DX1 II am Gerät geändert: \(state.outputName) \(state.isMuted == true ? "Mute" : state.volumeDB.map { formatDB($0) } ?? "?")")
+            onExternalChange?(state)
         }
         if let p = pending, frame.cmd == Dx1.outputStateCmd, frame.index == p.field.rawValue, frame.data == p.data,
            frame.type == Dx1.FrameType.writeAck.rawValue || frame.type == Dx1.FrameType.readNack.rawValue {

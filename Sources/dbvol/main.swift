@@ -76,6 +76,7 @@ final class Controller {
         self.dx1 = options.mode == "hid" ? Dx1HID() : nil
         dx1?.verbose = options.verbose
         dx1?.onConfirmed = { [weak self] state in self?.showDx1(state) }
+        dx1?.onExternalChange = { [weak self] state in self?.showDx1(state) }
     }
 
     func showDx1(_ state: Dx1.OutputState) {
